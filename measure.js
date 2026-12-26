@@ -27,11 +27,13 @@ export const needed = (size, weight) => (size >= 24 || (size >= 18.66 && weight 
  * @param ground what lies under the words, without them, nothing see-through left
  * @param letters the words alone on a see-through ground, same size
  * @param side of one square, in pixels; about a third of the letter size
+ * @param colour of the letters where they have just one: tells them apart from their own shadow
  */
-export function squares(ground, letters, side) {
+export function squares(ground, letters, side, colour) {
   const { width, height, data } = letters;
+  const inked = (at) => !colour || Math.abs(data[at] - colour[0]) + Math.abs(data[at + 1] - colour[1]) + Math.abs(data[at + 2] - colour[2]) < 96;
   let strongest = 0;
-  for (let i = 3; i < data.length; i += 4) if (data[i] > strongest) strongest = data[i];
+  for (let at = 0; at < data.length; at += 4) if (data[at + 3] > strongest && inked(at)) strongest = data[at + 3];
   if (strongest < 8) return [];
   // The edge of a letter is half see-through. Its colour is read where it is as solid as it gets.
   const solid = strongest * 0.8;
@@ -45,7 +47,7 @@ export function squares(ground, letters, side) {
           const at = (y * width + x) * 4;
           pixels += 1;
           for (let c = 0; c < 3; c += 1) under[c] += ground.data[at + c];
-          if (data[at + 3] < solid) continue;
+          if (data[at + 3] < solid || !inked(at)) continue;
           weight += 1;
           for (let c = 0; c < 3; c += 1) ink[c] += data[at + c];
         }
@@ -72,9 +74,12 @@ export function judge(list, need) {
   return { worst, share: all ? short / all : 0, passes: worst >= need };
 }
 
+/** On top of what is needed, so that rounding and the soft edge of a shade never leave the repair just below it. */
+const SPARE = 0.15;
+
 /** The lightest shade, black or white, that brings every square up to `need`; null when none does. */
 export function smallestShade(list, need) {
-  const works = (colour, strength) => list.every((s) => seen({ ...s, ground: mix(s.ground, colour, strength) }) >= need + 0.05);
+  const works = (colour, strength) => list.every((s) => seen({ ...s, ground: mix(s.ground, colour, strength) }) >= need + SPARE);
   const found = [];
   for (const color of ['#000000', '#ffffff']) {
     for (let percent = 5; percent <= 95; percent += 1) {

@@ -12,9 +12,10 @@ penpot.ui.open('Words on Photos', `index.html?theme=${penpot.theme}`, { width: 3
 const say = (message) => penpot.ui.sendMessage(message);
 const isText = (shape) => penpot.utils.types.isText(shape);
 const crosses = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-const plain = ({ x, y, width, height }) => ({ x, y, width, height });
+const boxOf = ({ bounds: { x, y, width, height } }) => ({ x, y, width, height });
+const short = (words, most) => (words.trim().length > most ? `${words.trim().slice(0, most).trimEnd()}…` : words.trim());
 
-/** The texts that can be seen in what is selected: the selected ones, or those inside a selected board or group. */
+/** The texts that can be seen in what is selected: the selected ones, and those inside a selected board or group. */
 function selectedTexts() {
   const found = new Map();
   const walk = (shape) => {
@@ -27,7 +28,7 @@ function selectedTexts() {
 }
 
 /** The smallest letters of a text decide which contrast it needs. */
-function letters(text) {
+function lettersOf(text) {
   if (text.fontSize !== 'mixed' && text.fontWeight !== 'mixed') return { size: Number(text.fontSize), weight: Number(text.fontWeight) };
   let smallest = { size: Infinity, weight: 400 };
   for (let at = 0; at < Math.min(text.characters.length, 400); at += 1) {
@@ -37,87 +38,116 @@ function letters(text) {
   return smallest;
 }
 
-/** Everything that lies under a shape, from the bottom up. `alone`: a board without what stands on it. */
+/** The plain colour of a text, if it has just one. */
+const colourOf = ({ fills }) => (Array.isArray(fills) && fills.length === 1 && !fills[0].fillColorGradient && !fills[0].fillImage ? fills[0].fillColor : undefined);
+
+/** Where the longest drop shadow of a shape falls to, if it has one. */
+function shadowOf({ shadows }) {
+  const [longest] = [...(shadows ?? [])].filter(({ hidden, style }) => !hidden && style !== 'inner-shadow')
+    .map(({ offsetX, offsetY }) => ({ x: offsetX ?? 0, y: offsetY ?? 0 })).sort((a, b) => Math.hypot(b.x, b.y) - Math.hypot(a.x, a.y));
+  return longest;
+}
+
+async function pictureOf(shape, wanted) {
+  const scale = Math.min(wanted, LONGEST_SIDE / Math.max(shape.width, shape.height, 1));
+  return { bytes: await shape.export({ type: 'png', scale }), scale, box: boxOf(shape), shadow: shadowOf(shape) };
+}
+
+/** A board's own fills, for the panel to paint: a picture of the board would bring everything on it as well. */
+async function groundOf(board) {
+  const fills = await Promise.all([...board.fills].map(async ({ fillColor, fillOpacity, fillColorGradient: g, fillImage }) => ({
+    color: fillColor,
+    opacity: fillOpacity ?? 1,
+    gradient: g && { type: g.type, from: [g.startX, g.startY], to: [g.endX, g.endY], wide: g.width ?? 1, stops: [...g.stops].map(({ color, opacity, offset }) => ({ color, opacity: opacity ?? 1, offset })) },
+    image: fillImage && { bytes: await fillImage.data(), type: fillImage.mtype, cover: fillImage.keepAspectRatio === true },
+  })));
+  return { fills, box: boxOf(board) };
+}
+
+const covers = (board) => (board.opacity ?? 1) === 1 && [...board.fills].some((fill) => fill.fillColor && (fill.fillOpacity ?? 1) === 1);
+
+/** What lies under a shape, from the bottom up, down to the first board that lets nothing through. */
 function layersUnder(shape) {
-  const layers = [];
+  let layers = [];
   for (let node = shape; node.parent; node = node.parent) {
-    const { parent } = node, at = parent.children.findIndex((child) => child.id === node.id);
-    const beside = parent.children.slice(0, at).filter((child) => !child.hidden && crosses(child.bounds, shape.bounds));
-    const own = parent.id !== ROOT && penpot.utils.types.isBoard(parent) && parent.fills.length ? [{ shape: parent, alone: true }] : [];
-    layers.unshift(...own, ...beside.map((child) => ({ shape: child, alone: false })));
+    const { parent } = node, { children } = parent, at = children.findIndex((child) => child.id === node.id);
+    const below = children.slice(0, at).filter((child) => !child.hidden && crosses(child.bounds, shape.bounds));
+    layers = [...below.map((child) => ({ key: child.id, mode: child.blendMode ?? 'normal', load: () => pictureOf(child, 2) })), ...layers];
     if (parent.id === ROOT) break;
+    if (!penpot.utils.types.isBoard(parent)) continue;
+    layers.unshift({ key: `${parent.id} ground`, mode: 'normal', load: () => groundOf(parent) });
+    if (covers(parent)) break;
   }
   return layers;
 }
 
-const picture = (shape, wanted, skipChildren = false) => {
-  const scale = Math.min(wanted, LONGEST_SIDE / Math.max(shape.width, shape.height, 1));
-  return shape.export({ type: 'png', scale, skipChildren }).then((bytes) => ({ bytes, scale, box: plain(shape.bounds) }));
-};
-
 async function check() {
-  const all = selectedTexts(), texts = all.slice(0, MOST_TEXTS);
+  const all = selectedTexts(), texts = all.slice(0, MOST_TEXTS), sent = new Set();
   if (!texts.length) { say({ type: 'nothing' }); return; }
   say({ type: 'start', count: texts.length, left: all.length - texts.length });
-  const asked = new Map(); // one photo often lies under several texts: it is asked for once
   for (const text of texts) {
-    const { size, weight } = letters(text);
+    const words = short(text.characters, 60);
     try {
-      const under = layersUnder(text).map(({ shape, alone }) => {
-        const key = `${shape.id}${alone ? ' alone' : ''}`;
-        if (!asked.has(key)) asked.set(key, picture(shape, 1, alone));
-        return { promise: asked.get(key), mode: shape.blendMode ?? 'normal' };
+      const { size, weight } = lettersOf(text), layers = layersUnder(text);
+      for (const { key, load } of layers) {
+        if (sent.has(key)) continue; // one photo often lies under several texts
+        say({ type: 'layer', key, ...(await load()) });
+        sent.add(key);
+      }
+      say({
+        type: 'text', id: text.id, words, size, weight, colour: colourOf(text),
+        letters: await pictureOf(text, size < 24 ? 3 : size < 48 ? 2 : 1),
+        layers: layers.map(({ key, mode }) => ({ key, mode })),
       });
-      const words = await picture(text, size < 24 ? 3 : size < 48 ? 2 : 1);
-      const layers = [];
-      for (const { promise, mode } of under) layers.push({ ...(await promise), mode });
-      say({ type: 'text', id: text.id, words: text.characters.trim().slice(0, 60), size, weight, letters: words, layers });
     } catch (error) {
-      say({ type: 'failed', id: text.id, words: text.characters.trim().slice(0, 60), why: String(error?.message ?? error) });
+      say({ type: 'failed', words, why: String(error?.message ?? error) });
     }
   }
   say({ type: 'done' });
 }
 
-const textOf = (id) => { const shape = penpot.currentPage?.getShapeById(id); return shape && isText(shape) ? shape : null; };
-
-/** One step back takes the whole change away. */
-function inOneStep(change) {
-  const block = penpot.history.undoBlockBegin();
-  try { change(); } finally { penpot.history.undoBlockFinish(block); }
+function textOf(id) {
+  const shape = penpot.currentPage?.getShapeById(id);
+  if (!shape || !isText(shape)) throw new Error('This text is not on the page any more.');
+  return shape;
 }
 
-/** A soft rectangle right under the words. Its blur fades outside the letters, so they stand on its full strength. */
+/** A soft rectangle right under the words. Its edge fades outside the letters, so they stand on its full strength. */
 function addShade({ id, color, strength }) {
-  const text = textOf(id);
-  if (!text?.parent) return false;
-  const { x, y, width, height } = text.bounds, soft = Math.max(8, Math.round(letters(text).size / 2)), room = soft * 2;
-  inOneStep(() => {
-    const shade = penpot.createRectangle(), { parent } = text;
-    shade.name = `Shade behind "${text.characters.trim().slice(0, 24)}"`;
-    shade.resize(width + room * 2, height + room * 2);
-    parent.insertChild(parent.children.findIndex((child) => child.id === text.id), shade);
-    if (shade.layoutChild) shade.layoutChild.absolute = true;
-    shade.x = x - room;
-    shade.y = y - room;
-    shade.fills = [{ fillColor: color, fillOpacity: strength }];
-    shade.borderRadius = soft;
-    shade.blur = { value: soft };
-  });
-  return true;
+  const text = textOf(id), { parent } = text, { x, y, width, height } = text.bounds;
+  const soft = Math.max(8, Math.round(lettersOf(text).size / 2)), room = soft * 2;
+  const shade = penpot.createRectangle();
+  shade.name = `Shade behind "${short(text.characters, 24)}"`;
+  shade.resize(width + room * 2, height + room * 2);
+  parent.insertChild(parent.children.findIndex((child) => child.id === text.id), shade);
+  if (shade.parent?.id !== parent.id) { // Penpot keeps the layers of a copy as they are, without an error
+    shade.remove();
+    throw new Error('this text is in a copy of a component. Repair it in the main component.');
+  }
+  if (shade.layoutChild) shade.layoutChild.absolute = true;
+  shade.x = x - room;
+  shade.y = y - room;
+  shade.fills = [{ fillColor: color, fillOpacity: strength }];
+  shade.borderRadius = soft;
+  shade.blur = { value: soft };
 }
 
 function recolour({ id, color }) {
-  const text = textOf(id);
-  if (!text) return false;
-  inOneStep(() => { text.fills = [{ fillColor: color, fillOpacity: 1 }]; });
-  return true;
+  textOf(id).fills = [{ fillColor: color, fillOpacity: 1 }];
+}
+
+/** One step back takes the whole change away. */
+function change(repair, message) {
+  const block = penpot.history.undoBlockBegin();
+  let why;
+  try { repair(message); } catch (error) { why = String(error?.message ?? error); } finally { penpot.history.undoBlockFinish(block); }
+  say({ type: 'changed', id: message.id, why });
 }
 
 penpot.ui.onMessage((message) => {
   if (message.type === 'check') check();
-  if (message.type === 'shade') say({ type: 'changed', id: message.id, ok: addShade(message) });
-  if (message.type === 'ink') say({ type: 'changed', id: message.id, ok: recolour(message) });
-  if (message.type === 'show') { const text = textOf(message.id); if (text) penpot.selection = [text]; }
+  if (message.type === 'shade') change(addShade, message);
+  if (message.type === 'ink') change(recolour, message);
+  if (message.type === 'show') penpot.selection = [textOf(message.id)];
 });
 penpot.on('themechange', (theme) => say({ type: 'theme', theme }));

@@ -57,6 +57,13 @@ test('the soft edge of a letter does not change its colour', () => {
   for (const { ink } of squares(flat([0, 0, 0]), letters, 8)) assert.deepEqual(ink, [255, 255, 255]);
 });
 
+test('a black shadow is not taken for a letter', () => {
+  const letters = picture(120, 40, (x) => (x % 8 < 3 ? [255, 255, 255, 255] : x % 8 < 5 ? [0, 0, 0, 255] : [0, 0, 0, 0]));
+  const list = squares(flat([90, 90, 90]), letters, 8, [255, 255, 255]);
+  assert.equal(list.length, 75);
+  for (const { ink } of list) assert.deepEqual(ink, [255, 255, 255]);
+});
+
 test('nothing written, nothing measured', () => {
   assert.deepEqual(squares(flat([9, 9, 9]), picture(120, 40, () => [0, 0, 0, 0]), 8), []);
 });

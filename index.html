@@ -6,8 +6,8 @@
 <title>Words on Photos, a plugin for Penpot</title>
 <meta name="description" content="A free Penpot plugin that checks whether words can be read on the photo behind them and adds the smallest shade that helps.">
 <style>
-  :root { color-scheme: light; --ground: #ffffff; --card: #f3f4f6; --ink: #16181d; --quiet: #565c68; --line: #d5d8de; --key: #1b1d22; --on-key: #ffffff; --bad: #a3123f; --good: #14663a; --ring: #6911d4; }
-  :root[data-theme="dark"] { color-scheme: dark; --ground: #18181a; --card: #242529; --ink: #f4f5f7; --quiet: #aeb4bf; --line: #3a3d44; --key: #f4f5f7; --on-key: #18181a; --bad: #ff8fb0; --good: #7fdca5; --ring: #7efff5; }
+  :root { color-scheme: light; --ground: #ffffff; --card: #f3f4f6; --ink: #16181d; --quiet: #565c68; --line: #d5d8de; --key: #1b1d22; --on-key: #ffffff; --bad: #a3123f; --near: #7a4a00; --good: #14663a; --ring: #6911d4; }
+  :root[data-theme="dark"] { color-scheme: dark; --ground: #18181a; --card: #242529; --ink: #f4f5f7; --quiet: #aeb4bf; --line: #3a3d44; --key: #f4f5f7; --on-key: #18181a; --bad: #ff8fb0; --near: #ffc978; --good: #7fdca5; --ring: #7efff5; }
   * { box-sizing: border-box; margin: 0; }
   body { background: var(--ground); color: var(--ink); font: 13px/1.5 system-ui, sans-serif; padding: 16px; }
   main { display: grid; gap: 14px; max-width: 420px; margin: 0 auto; }
@@ -20,12 +20,13 @@
   #news { min-height: 20px; }
   #list { list-style: none; padding: 0; display: grid; gap: 14px; }
   .card { background: var(--card); border-radius: 10px; padding: 10px; display: grid; gap: 6px; }
-  canvas { width: 100%; height: auto; max-height: 160px; object-fit: contain; border-radius: 6px; background: var(--ground); }
+  canvas { max-width: 100%; border-radius: 6px; }
   h2 { font-size: 13px; font-weight: 500; }
   .name { background: none; border: 0; padding: 0; text-align: left; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; overflow-wrap: anywhere; }
   .verdict { font-weight: 600; }
   .bad .verdict { color: var(--bad); }
-  .good .verdict, .after { color: var(--good); }
+  .near .verdict { color: var(--near); }
+  .good .verdict { color: var(--good); }
   .keys { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
   .key { min-height: 34px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--ground); }
   footer { font-size: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
